@@ -46,7 +46,7 @@
     <header class="text-light">
       <h1>Lines of Code</h1>
       <p>
-        This tool will analyze a users public <select id="where" class="text-white border-dark bg-dark">
+        This tool will analyze a user's <select id="where" class="text-white border-dark bg-dark">
           <option value="github">Github</option>
           <option value="gitlab">Gitlab</option>
         </select> repositories and return the total number of lines of code.
@@ -56,6 +56,17 @@
       <div class="mb-3">
         <label for="username" class="form-label">Username</label>
         <input type="text" class="form-control" id="username" name="username" required>
+      </div>
+      <div id="github-token-section" class="mb-3 d-none">
+        <label for="github-token" class="form-label">GitHub Personal Access Token <span class="text-muted fw-normal">(optional — enables private repos)</span></label>
+        <div class="input-group">
+          <input type="password" class="form-control" id="github-token" autocomplete="off" placeholder="ghp_...">
+          <button type="button" class="btn btn-outline-secondary" id="clear-token-btn">Clear</button>
+        </div>
+        <div id="token-user-info" class="form-text d-none"></div>
+        <div class="form-text text-muted">
+          <a href="https://github.com/settings/tokens/new?description=UserLoC&scopes=repo" target="_blank" rel="noopener noreferrer">Generate a token</a> with <code>repo</code> scope to include private repositories.
+        </div>
       </div>
     </form>
     <div id="result" class="d-none">

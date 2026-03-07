@@ -27,19 +27,55 @@ const show_title_toast = (title, text) => {
     toast.show()
 }
 
+// GitHub token support
+let github_token = localStorage.getItem('github_token') || null
+let token_username = localStorage.getItem('token_username') || null
+
+const get_github_headers = () => github_token
+    ? { 'Authorization': `token ${github_token}` }
+    : {}
+
+const update_token_ui = () => {
+    const token_user_info = document.getElementById('token-user-info')
+    if (github_token && token_username) {
+        token_user_info.className = 'form-text text-success'
+        token_user_info.textContent = `✓ Logged in as ${token_username} — private repos will be included`
+    } else {
+        token_user_info.className = 'form-text d-none'
+        token_user_info.textContent = ''
+    }
+}
+
 // Applicaton logic
 const does_user_exist = async (username, where) => {
     url = (where === 'github') ? `https://api.github.com/users/${username}` : `https://api.gitlab.com/users?username=${username}`
-    const r = await fetch(url)
+    const r = await fetch(url, { headers: where === 'github' ? get_github_headers() : {} })
     return r.status === 200
 }
 
 const get_user_repos = async (username, where) => {
+    if (where === 'github' && github_token && username === token_username) {
+        // Authenticated as the repo owner: fetch all repos including private ones
+        const repos = []
+        let page = 1
+        while (true) {
+            const r = await fetch(
+                `https://api.github.com/user/repos?affiliation=owner&per_page=100&page=${page}`,
+                { headers: get_github_headers() }
+            )
+            if (!r.ok) throw new Error('Failed to fetch repositories')
+            const data = await r.json()
+            if (!Array.isArray(data) || data.length === 0) break
+            repos.push(...data)
+            if (data.length < 100) break
+            page++
+        }
+        return { items: repos }
+    }
     url = (where === 'github') 
-        // ? `https://api.github.com/users/${username}/repos/`
         ? `https://api.github.com/search/repositories?q=user:${username}`
         : `https://gitlab.com/api/v4/users/${username}/projects`
-    const r = await fetch(url)
+    const r = await fetch(url, { headers: where === 'github' ? get_github_headers() : {} })
     return r.json()
 }
 
@@ -119,6 +155,19 @@ let spinner;
 const finished_repos = [] // contains the actual data
 
 const get_repo_data = async (username, reponame, where) => {
+    if (where === 'github' && github_token) {
+        // Use GitHub's languages API when a token is available (works for private repos too)
+        const url = `https://api.github.com/repos/${username}/${reponame}/languages`
+        const r = await fetch(url, { headers: get_github_headers() })
+        if (!r.ok) {
+            throw new Error(`Error getting repo data for ${username}/${reponame} (${r.statusText})`)
+        }
+        const data = await r.json()
+        const items = Object.entries(data).map(([language, linesOfCode]) => ({ language, linesOfCode }))
+        const total = items.reduce((sum, item) => sum + item.linesOfCode, 0)
+        items.push({ language: 'Total', linesOfCode: total })
+        return items
+    }
     const url = `https://api.codetabs.com/v1/loc?${where}=${username}/${reponame}`
     const r = await fetch(url)
     const data = await r.json()
@@ -132,6 +181,9 @@ const get_repo_data = async (username, reponame, where) => {
 }
 
 let timeout;
+const GITHUB_AUTH_DELAY_MS = 200
+const CODETABS_DELAY_MS = 5000
+const work_delay = (where) => (where === 'github' && github_token) ? GITHUB_AUTH_DELAY_MS : CODETABS_DELAY_MS
 const work = async (username, where) => {
     if (queued_repo_bar.children.length == 0){
         spinner.remove()
@@ -152,13 +204,13 @@ const work = async (username, where) => {
         draw_chart()
     } catch (e) {
         badge.remove()
-        if (e instanceof WebTransportError) {
+        if (e instanceof WebTransportError || e instanceof Error) {
             show_toast(e.message, 'danger', 'black')
         } else {
             console.error(e)
         }
     }
-    timeout = setTimeout(work, 5000, username, where)
+    timeout = setTimeout(work, work_delay(where), username, where)
 }
 
 const on_submit = async (_) => {
@@ -184,7 +236,8 @@ const on_submit = async (_) => {
             })
             result_elem.classList.remove('d-none')
             draw_chart()
-            show_title_toast('Success', `Found ${user_repos.length} repos. This will take about ${user_repos.length * 5} seconds due to API limits.`)
+            const delay_secs = work_delay(where) / 1000
+            show_title_toast('Success', `Found ${user_repos.length} repos. This will take about ${Math.ceil(user_repos.length * delay_secs)} seconds due to API limits.`)
             await work(username, where)
         } catch (e) {
             console.error(e)
@@ -198,4 +251,67 @@ const on_submit = async (_) => {
 main_form.onsubmit = (e) => {
     e.preventDefault()
     on_submit(e)
+}
+
+// GitHub token UI
+const github_token_section = document.getElementById('github-token-section')
+const github_token_input = document.getElementById('github-token')
+const clear_token_btn = document.getElementById('clear-token-btn')
+
+const set_token_section_visibility = () => {
+    if (where_select.value === 'github') {
+        github_token_section.classList.remove('d-none')
+    } else {
+        github_token_section.classList.add('d-none')
+    }
+}
+
+where_select.addEventListener('change', set_token_section_visibility)
+set_token_section_visibility()
+
+const apply_token = async (token) => {
+    if (!token) {
+        github_token = null
+        token_username = null
+        localStorage.removeItem('github_token')
+        localStorage.removeItem('token_username')
+        update_token_ui()
+        return
+    }
+    try {
+        const r = await fetch('https://api.github.com/user', {
+            headers: { 'Authorization': `token ${token}` }
+        })
+        if (r.ok) {
+            const data = await r.json()
+            github_token = token
+            token_username = data.login
+            localStorage.setItem('github_token', token)
+            localStorage.setItem('token_username', token_username)
+            if (!username_input.value) {
+                username_input.value = token_username
+            }
+            update_token_ui()
+        } else {
+            show_toast('Invalid GitHub token', 'danger', 'black')
+        }
+    } catch (e) {
+        show_toast('Error validating GitHub token', 'danger', 'black')
+    }
+}
+
+github_token_input.addEventListener('change', () => apply_token(github_token_input.value.trim()))
+
+clear_token_btn.addEventListener('click', () => {
+    github_token_input.value = ''
+    apply_token(null)
+})
+
+// Restore saved token on page load
+if (github_token) {
+    github_token_input.value = github_token
+    update_token_ui()
+    if (!username_input.value && token_username) {
+        username_input.value = token_username
+    }
 }
