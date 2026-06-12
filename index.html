@@ -57,6 +57,12 @@
         <label for="username" class="form-label">Username</label>
         <input type="text" class="form-control" id="username" name="username" required>
       </div>
+      <div class="mb-3">
+        <label for="token" class="form-label">GitHub token <span class="text-muted">(optional — includes your private repos, never leaves your browser)</span></label>
+        <input type="password" class="form-control" id="token" name="token" autocomplete="off" placeholder="ghp_…">
+      </div>
+      <!-- forms with more than one input no longer submit on Enter without this -->
+      <button type="submit" class="d-none" aria-hidden="true"></button>
     </form>
     <div id="result" class="d-none">
       <div id="queued-repo-bar" class="border border-light rounded-3 my-3 p-3 bg-dark"></div>
