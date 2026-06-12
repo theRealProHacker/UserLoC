@@ -28,24 +28,34 @@ const show_title_toast = (title, text) => {
 }
 
 // Applicaton logic
+
+// Optional GitHub token: sessionStorage only, never persisted to disk.
+const gh_headers = () => {
+    const token = sessionStorage.getItem('gh_token')
+    return token ? { 'Authorization': `Bearer ${token}` } : {}
+}
+
 const does_user_exist = async (username, where) => {
     url = (where === 'github') ? `https://api.github.com/users/${username}` : `https://api.gitlab.com/users?username=${username}`
-    const r = await fetch(url)
+    const r = await fetch(url, { headers: (where === 'github') ? gh_headers() : {} })
     return r.status === 200
 }
 
 const get_user_repos = async (username, where) => {
-    url = (where === 'github') 
+    url = (where === 'github')
         // ? `https://api.github.com/users/${username}/repos/`
-        ? `https://api.github.com/search/repositories?q=user:${username}`
+        // Authenticated search also returns the user's private repos and
+        // keeps excluding forks by default — no endpoint switch needed.
+        ? `https://api.github.com/search/repositories?q=user:${username}&per_page=100`
         : `https://gitlab.com/api/v4/users/${username}/projects`
-    const r = await fetch(url)
+    const r = await fetch(url, { headers: (where === 'github') ? gh_headers() : {} })
     return r.json()
 }
 
 // input
 const main_form = document.getElementById('main-form')
 const username_input = document.getElementById('username')
+const token_input = document.getElementById('token')
 const where_select = document.getElementById('where')
 // output
 const result_elem = document.getElementById('result')
@@ -118,7 +128,18 @@ const draw_chart = ()=>{
 let spinner;
 const finished_repos = [] // contains the actual data
 
-const get_repo_data = async (username, reponame, where) => {
+const get_repo_data = async (username, reponame, where, is_private) => {
+    // codetabs can't see private repos — count those via GitHub's per-repo
+    // language byte stats instead (slightly different numbers).
+    if (is_private) {
+        const r = await fetch(`https://api.github.com/repos/${username}/${reponame}/languages`, { headers: gh_headers() })
+        if (!r.ok) {
+            throw new WebTransportError(`Error getting repo data for ${username}/${reponame} (${r.statusText})`)
+        }
+        const items = Object.entries(await r.json()).map(([language, bytes]) => ({ language, linesOfCode: bytes }))
+        items.push({ language: 'Total', linesOfCode: items.reduce((sum, item) => sum + item.linesOfCode, 0) })
+        return items
+    }
     const url = `https://api.codetabs.com/v1/loc?${where}=${username}/${reponame}`
     const r = await fetch(url)
     const data = await r.json()
@@ -139,7 +160,7 @@ const work = async (username, where) => {
     };
     let badge = queued_repo_bar.children.item(0)
     try {
-        let repo_data = await get_repo_data(username, badge.dataset.repo, where)
+        let repo_data = await get_repo_data(username, badge.dataset.repo, where, badge.dataset.private === 'true')
         finished_repos.push(repo_data)
         badge.classList.remove('bg-light')
         badge.classList.add('bg-warning')
@@ -165,6 +186,11 @@ const on_submit = async (_) => {
     username_input.blur()
     const username = username_input.value
     const where = where_select.value
+    if (token_input.value.trim()) {
+        sessionStorage.setItem('gh_token', token_input.value.trim())
+    } else {
+        sessionStorage.removeItem('gh_token')
+    }
     const user_exists = await does_user_exist(username, where)
     if (user_exists) {
         try {
@@ -179,6 +205,7 @@ const on_submit = async (_) => {
             user_repos.forEach(repo => {
                 const badge = repo_badge_template.content.cloneNode(true).firstElementChild
                 badge.dataset.repo = repo.name
+                badge.dataset.private = !!repo.private
                 badge.querySelector("div").textContent = repo.name
                 queued_repo_bar.appendChild(badge)
             })
